@@ -1,0 +1,221 @@
+@using ConnectFour
+@using System.Drawing
+@using Microsoft.AspNetCore.Components
+@inject GameState State
+
+<HeadContent>
+    <style>
+        :root {
+            --board-bg:
+                @ColorTranslator.ToHtml(BoardColor)
+            ;
+            --player1:
+                @ColorTranslator.ToHtml(Player1Color)
+            ;
+            --player2:
+                @ColorTranslator.ToHtml(Player2Color)
+            ;
+        }
+    </style>
+</HeadContent>
+
+<div>
+    <article style="min-height: 3em; margin-bottom: 0.5em;">
+        <div style="min-height: 1.5em;">
+            @winnerMessage <button style="@ResetStyle" @onclick="ResetGame">Reset the game</button>
+        </div>
+        <span class="alert-danger">@errorMessage</span>
+        <span class="alert-info">@CurrentTurn</span>
+    </article>
+
+    <div class="mt-2">
+        <span class="alert-secondary">P1 streak: @State.Player1Streak</span>
+        <span style="margin-left: 12px;" class="alert-secondary">P2 streak: @State.Player2Streak</span>
+        <button style="margin-left: 12px;" @onclick="ResetStreaks">Reset streaks</button>
+    </div>
+
+    <nav aria-label="Choose a column to drop a piece">
+        @for (byte i = 0; i < 7; i++)
+        {
+            var col = i;
+            <span title="Click to play a piece" @onclick="() => PlayPiece(col)">🔽</span>
+        }
+    </nav>
+
+    <div class="board">
+        @for (var i = 0; i < 42; i++)
+        {
+            <span class="container">
+                <span></span>
+            </span>
+        }
+    </div>
+
+    @for (var i = 0; i < 42; i++)
+    {
+        <span class="@pieces[i]"></span>
+    }
+</div>
+
+@code {
+    private string[] pieces = new string[42];
+    private string winnerMessage = string.Empty;
+    private string errorMessage = string.Empty;
+    private bool _resultRecorded = false;
+
+    private string CurrentTurn => (winnerMessage == string.Empty) ? $"Player {State.CurrentPlayer}'s Turn" : "";
+    private string ResetStyle => (winnerMessage == string.Empty) ? "display: none;" : "";
+
+    [Parameter]
+    public Color BoardColor { get; set; } = ColorTranslator.FromHtml("yellow");
+
+    [Parameter]
+    public Color Player1Color { get; set; } = ColorTranslator.FromHtml("red");
+
+    [Parameter]
+    public Color Player2Color { get; set; } = ColorTranslator.FromHtml("blue");
+
+    protected override void OnInitialized()
+    {
+        State.ResetGame();
+        _resultRecorded = false;
+    }
+
+    private void PlayPiece(byte col)
+    {
+        // Clear any previous error before trying this move
+        errorMessage = string.Empty;
+
+        try
+        {
+            var player = State.CurrentPlayer; // which player is acting (1 or 2)
+            var turn = GetCurrentTurn(); // 0..41 index for the drop order
+            var landingRow = State.Drop(col, out var rowPlaced); // ask GameState to compute landing row
+
+            if (landingRow)
+            {
+                // Apply CSS classes so the piece appears and animates into place
+                pieces[turn] = $"player{player} col{col} drop{rowPlaced}";
+            }
+            else
+            {
+                throw new ArgumentException("Column is full");
+            }
+        }
+        catch (ArgumentException ex)
+        {
+            // Example: "Column is full"
+            errorMessage = ex.Message;
+        }
+
+        // After trying the move, see if someone won or tied
+        var result = CheckForWin();
+
+        winnerMessage = result switch
+        {
+            WinState.Player1_Wins => "Player 1 Wins!",
+            WinState.Player2_Wins => "Player 2 Wins!",
+            WinState.Tie => "It's a tie!",
+            _ => ""
+        };
+
+        // Only record the result the first time we detect game over
+        if (!string.IsNullOrEmpty(winnerMessage) && !_resultRecorded)
+        {
+            State.RecordResult(result);
+            _resultRecorded = true;
+        }
+    }
+
+    void ResetGame()
+    {
+        State.ResetGame();
+        winnerMessage = string.Empty;
+        errorMessage = string.Empty;
+        pieces = new string[42];
+        _resultRecorded = false;
+    }
+
+    void ResetStreaks() => State.ResetStreaks();
+
+    private int GetCurrentTurn()
+    {
+        int count = 0;
+        for (int i = 0; i < GameState.Rows; i++)
+        {
+            for (int j = 0; j < GameState.Cols; j++)
+            {
+                if (State.Board[i, j] != Cell.Empty)
+                    count++;
+            }
+        }
+        return count;
+    }
+
+
+    private WinState CheckForWin()
+    {
+        var lastMove = State.LastMove;
+        if (lastMove == null) return WinState.NoWin;
+
+        int row = lastMove.Value.row;
+        int col = lastMove.Value.col;
+        Cell player = State.Board[row, col];
+
+        // Check horizontal (left-right)
+        if (CheckDirection(row, col, 0, 1, player) >= 4) return player == Cell.P1 ? WinState.Player1_Wins :
+        WinState.Player2_Wins;
+        if (CheckDirection(row, col, 0, -1, player) >= 4) return player == Cell.P1 ? WinState.Player1_Wins :
+        WinState.Player2_Wins;
+
+        // Check vertical (up-down)
+        if (CheckDirection(row, col, 1, 0, player) >= 4) return player == Cell.P1 ? WinState.Player1_Wins :
+        WinState.Player2_Wins;
+        if (CheckDirection(row, col, -1, 0, player) >= 4) return player == Cell.P1 ? WinState.Player1_Wins :
+        WinState.Player2_Wins;
+
+        // Check diagonal (top-left to bottom-right)
+        if (CheckDirection(row, col, 1, 1, player) >= 4) return player == Cell.P1 ? WinState.Player1_Wins :
+        WinState.Player2_Wins;
+        if (CheckDirection(row, col, -1, -1, player) >= 4) return player == Cell.P1 ? WinState.Player1_Wins :
+        WinState.Player2_Wins;
+
+        // Check diagonal (top-right to bottom-left)
+        if (CheckDirection(row, col, 1, -1, player) >= 4) return player == Cell.P1 ? WinState.Player1_Wins :
+        WinState.Player2_Wins;
+        if (CheckDirection(row, col, -1, 1, player) >= 4) return player == Cell.P1 ? WinState.Player1_Wins :
+        WinState.Player2_Wins;
+
+        // Check for tie (board full)
+        if (GetCurrentTurn() >= 42) return WinState.Tie;
+
+        return WinState.NoWin;
+    }
+
+    private int CheckDirection(int startRow, int startCol, int deltaRow, int deltaCol, Cell player)
+    {
+        int count = 1; // Count the starting piece
+
+        // Check in positive direction
+        int r = startRow + deltaRow;
+        int c = startCol + deltaCol;
+        while (r >= 0 && r < GameState.Rows && c >= 0 && c < GameState.Cols && State.Board[r, c] == player)
+        {
+            count++;
+            r += deltaRow;
+            c += deltaCol;
+        }
+
+        // Check in negative direction
+        r = startRow - deltaRow;
+        c = startCol - deltaCol;
+        while (r >= 0 && r < GameState.Rows && c >= 0 && c < GameState.Cols && State.Board[r, c] == player)
+        {
+            count++;
+            r -= deltaRow;
+            c -= deltaCol;
+        }
+
+        return count;
+    }
+}
